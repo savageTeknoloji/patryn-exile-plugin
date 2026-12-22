@@ -2,6 +2,8 @@ package com.patrynexile;
 
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
@@ -11,6 +13,7 @@ import net.runelite.api.Player;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ItemManager;
@@ -47,6 +50,12 @@ public class PatrynExilePlugin extends Plugin
 
 	@Inject
 	private ClientToolbar clientToolbar;
+
+	@Inject
+	private ClientThread clientThread;
+
+	@Inject
+	private DiscordPoster discordPoster;
 
 	private PatrynExilePanel panel;
 	private NavigationButton navButton;
@@ -146,11 +155,48 @@ public class PatrynExilePlugin extends Plugin
 	@Subscribe
 	public void onLootReceived(LootReceived event)
 	{
+		List<String> wanted = Text.fromCSV(config.dropItems());
+		List<String> matches = new ArrayList<>();
+
 		for (ItemStack item : event.getItems())
 		{
 			String name = itemManager.getItemComposition(item.getId()).getName();
 			log.info("[LOOT] {} x{} from {}", name, item.getQuantity(), event.getName());
+
+			if (wanted.stream().anyMatch(name::equalsIgnoreCase))
+			{
+				matches.add(name + " x" + item.getQuantity());
+			}
 		}
+
+		if (config.postDrops() && !matches.isEmpty())
+		{
+			postDrop(String.join(", ", matches), event.getName());
+		}
+	}
+
+	// One post per kill, even if several listed items dropped together
+	private void postDrop(String items, String source)
+	{
+		Player player = client.getLocalPlayer();
+		if (player == null || player.getName() == null)
+		{
+			return;
+		}
+
+		String message = player.getName() + " received " + items + " from " + source;
+		discordPoster.post(config.webhookUrl(), message, sent ->
+		{
+			String result = sent
+				? "Posted to Discord: " + items
+				: "Couldn't post to Discord. Check the webhook URL in the plugin settings.";
+
+			// The answer arrives on another thread, so hop back to the game's thread to use chat
+			clientThread.invoke(() ->
+			{
+				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", result, null);
+			});
+		});
 	}
 
 	@Provides

@@ -28,4 +28,39 @@ public interface PatrynExileConfig extends Config
 	{
 		return "";
 	}
+
+	@ConfigItem(
+			keyName = "postDrops",
+			name = "Post drops to Discord",
+			description = "Posts a screenshot and your RSN to the webhook below when you get a listed drop",
+			warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
+			position = 3
+	)
+	default boolean postDrops()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+			keyName = "webhookUrl",
+			name = "Discord webhook URL",
+			description = "Keep this private: anyone who has it can post to your channel",
+			secret = true,
+			position = 4
+	)
+	default String webhookUrl()
+	{
+		return "";
+	}
+
+	@ConfigItem(
+			keyName = "dropItems",
+			name = "Drops to post",
+			description = "Exact item names separated by commas, for example: Bones, Cowhide",
+			position = 5
+	)
+	default String dropItems()
+	{
+		return "";
+	}
 }
