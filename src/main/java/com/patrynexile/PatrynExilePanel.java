@@ -10,6 +10,13 @@ import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.function.IntFunction;
+import java.util.stream.Collectors;
 import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -19,6 +26,7 @@ import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
+import net.runelite.client.util.AsyncBufferedImage;
 import javax.swing.SwingUtilities;
 
 class PatrynExilePanel extends PluginPanel
@@ -27,7 +35,9 @@ class PatrynExilePanel extends PluginPanel
     private static final Color TEAM_A = ColorScheme.BRAND_ORANGE;
     private static final Color TEAM_B = new Color(74, 144, 217);
 
-    // Mock event data until the server exists.
+    private static final DateTimeFormatter END_TIME = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a");
+
+    // Mock Tug of War data until its rules are set.
     // Positive = Team A is ahead on that rope, negative = Team B.
     private static final int ROPE_CAP = 10;
     private static final String[] ROPES = {
@@ -39,15 +49,33 @@ class PatrynExilePanel extends PluginPanel
     private final CardLayout cards = new CardLayout();
     private final JPanel pages = new JPanel(cards);
     private final JLabel footer = makeLabel("Not logged in", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
+    private final JLabel connection = makeLabel("", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
 
-    PatrynExilePanel()
+    // Filled in from the server
+    private final JLabel eventsStatus = makeLabel("", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
+    private final JLabel bingoStatus = makeLabel("", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
+    private final JPanel eventsPage = new JPanel(new BorderLayout());
+    private final JPanel bingoPage = new JPanel(new BorderLayout());
+    private List<ClanEvent> shownEvents; // null until the server has answered
+
+    private final IntFunction<AsyncBufferedImage> itemIcons;
+    private final Runnable onOpen;
+
+    PatrynExilePanel(IntFunction<AsyncBufferedImage> itemIcons, Runnable onOpen)
     {
+        this.itemIcons = itemIcons;
+        this.onOpen = onOpen;
+
         setLayout(new BorderLayout(0, 8));
 
         pages.setBackground(ColorScheme.DARK_GRAY_COLOR);
         pages.add(buildHome(), HOME);
         pages.add(buildTugOfWarPage(), "Tug of War");
-        for (String name : new String[]{"Events", "Bingo", "Drops", "PBs", "Leaderboard", "Profile"})
+        eventsPage.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        bingoPage.setBackground(ColorScheme.DARK_GRAY_COLOR);
+        pages.add(eventsPage, "Events");
+        pages.add(bingoPage, "Bingo");
+        for (String name : new String[]{"Drops", "PBs", "Leaderboard", "Profile"})
         {
             pages.add(buildComingSoonPage(name), name);
         }
@@ -55,6 +83,14 @@ class PatrynExilePanel extends PluginPanel
         add(buildHeader(), BorderLayout.NORTH);
         add(pages, BorderLayout.CENTER);
         add(footer, BorderLayout.SOUTH);
+        showNotConnected();
+    }
+
+    // RuneLite calls this when the panel is opened
+    @Override
+    public void onActivate()
+    {
+        onOpen.run();
     }
 
     private void showPage(String name)
@@ -70,7 +106,7 @@ class PatrynExilePanel extends PluginPanel
         header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
         header.setBackground(ColorScheme.DARK_GRAY_COLOR);
         header.add(makeLabel("Patryn Exile", FontManager.getRunescapeBoldFont(), ColorScheme.BRAND_ORANGE));
-        header.add(makeLabel("Clan hub", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
+        header.add(connection);
         return header;
     }
 
@@ -103,7 +139,9 @@ class PatrynExilePanel extends PluginPanel
 
     private static JLabel makeLabel(String text, Font font, Color color)
     {
-        JLabel label = new JLabel(text);
+        JLabel label = new JLabel();
+        label.putClientProperty("html.disable", true); // show names from the server as plain text
+        label.setText(text);
         label.setFont(font);
         label.setForeground(color);
         return label;
@@ -125,12 +163,12 @@ class PatrynExilePanel extends PluginPanel
         JPanel home = new JPanel(new BorderLayout(0, 6));
         home.setBackground(ColorScheme.DARK_GRAY_COLOR);
 
-        home.add(makeTile("Tug of War", "Live - Team A leads 5-4", ColorScheme.BRAND_ORANGE), BorderLayout.NORTH);
+        home.add(makeTile("Tug of War", "Mock - Team A leads 5-4", ColorScheme.BRAND_ORANGE), BorderLayout.NORTH);
 
         JPanel grid = new JPanel(new GridLayout(0, 2, 6, 6));
         grid.setBackground(ColorScheme.DARK_GRAY_COLOR);
-        grid.add(makeTile("Events", "1 upcoming", null));
-        grid.add(makeTile("Bingo", "None running", null));
+        grid.add(makeTile("Events", eventsStatus));
+        grid.add(makeTile("Bingo", bingoStatus));
         grid.add(makeTile("Drops", "Latest: Tbow", null));
         grid.add(makeTile("PBs", "Record: ToA 3p", null));
         grid.add(makeTile("Leaderboard", "You're #12", null));
@@ -142,6 +180,12 @@ class PatrynExilePanel extends PluginPanel
 
     private JPanel makeTile(String name, String status, Color statusColor)
     {
+        return makeTile(name, makeLabel(status, FontManager.getRunescapeSmallFont(),
+                statusColor != null ? statusColor : ColorScheme.LIGHT_GRAY_COLOR));
+    }
+
+    private JPanel makeTile(String name, JLabel status)
+    {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setBackground(ColorScheme.DARKER_GRAY_COLOR);
@@ -149,8 +193,7 @@ class PatrynExilePanel extends PluginPanel
         panel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
         panel.add(makeLabel(name, FontManager.getRunescapeBoldFont(), Color.WHITE));
-        panel.add(makeLabel(status, FontManager.getRunescapeSmallFont(),
-                statusColor != null ? statusColor : ColorScheme.LIGHT_GRAY_COLOR));
+        panel.add(status);
 
         panel.addMouseListener(new MouseAdapter()
         {
@@ -175,6 +218,121 @@ class PatrynExilePanel extends PluginPanel
         });
 
         return panel;
+    }
+
+    // ---------- Live data from the server (call these on Swing's thread) ----------
+
+    void showNotConnected()
+    {
+        shownEvents = null;
+        connection.setText("Clan hub - not connected");
+        showMessage("Not connected", "Turn on the clan server in settings");
+    }
+
+    // Keeps showing the last events if there are any, since the server may only be restarting
+    void showServerOffline()
+    {
+        connection.setText("Clan hub - server offline");
+        if (shownEvents == null)
+        {
+            showMessage("Server offline", "Can't reach the clan server");
+        }
+    }
+
+    void showEvents(List<ClanEvent> events)
+    {
+        connection.setText("Clan hub - connected");
+        if (events.equals(shownEvents))
+        {
+            return; // nothing new, so don't redraw a page someone is reading
+        }
+        shownEvents = events;
+
+        eventsStatus.setText(events.isEmpty() ? "None running" : events.size() + " running");
+        setContent(eventsPage, buildEventsPage(events));
+
+        ClanEvent bingo = events.stream().filter(ClanEvent::isBingo).findFirst().orElse(null);
+        bingoStatus.setText(bingo == null ? "None running" : "Live");
+        bingoStatus.setForeground(bingo == null ? ColorScheme.LIGHT_GRAY_COLOR : ColorScheme.BRAND_ORANGE);
+        setContent(bingoPage, bingo == null
+                ? buildMessagePage("Bingo", "No bingo is running")
+                : buildBingoPage(bingo));
+    }
+
+    private void showMessage(String tileText, String pageText)
+    {
+        eventsStatus.setText(tileText);
+        bingoStatus.setText(tileText);
+        bingoStatus.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+        setContent(eventsPage, buildMessagePage("Events", pageText));
+        setContent(bingoPage, buildMessagePage("Bingo", pageText));
+    }
+
+    private static void setContent(JPanel page, JPanel content)
+    {
+        page.removeAll();
+        page.add(content, BorderLayout.NORTH);
+        page.revalidate();
+        page.repaint();
+    }
+
+    private JPanel buildEventsPage(List<ClanEvent> events)
+    {
+        if (events.isEmpty())
+        {
+            return buildMessagePage("Events", "Nothing is running right now");
+        }
+
+        JPanel page = buildEmptyPage("Events");
+        for (ClanEvent event : events)
+        {
+            JPanel row = new JPanel(new DynamicGridLayout(0, 1, 0, 2));
+            row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+            row.setBorder(new EmptyBorder(6, 8, 6, 8));
+            row.add(makeLabel(event.getName(), FontManager.getRunescapeBoldFont(), Color.WHITE));
+            row.add(makeLabel(endText(event), FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
+            page.add(row);
+        }
+        return page;
+    }
+
+    private JPanel buildBingoPage(ClanEvent event)
+    {
+        JPanel page = buildEmptyPage("Bingo");
+        page.add(makeLabel(event.getName(), FontManager.getRunescapeBoldFont(), ColorScheme.BRAND_ORANGE));
+        page.add(makeLabel(endText(event), FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
+
+        List<ClanEvent.Task> tasks = event.getTasks();
+        int size = event.getSettings() == null ? 0 : event.getSettings().getBoardSize();
+        if (size <= 0)
+        {
+            size = (int) Math.ceil(Math.sqrt(tasks.size()));
+        }
+
+        JLabel details = makeLabel("Click a tile for details", FontManager.getRunescapeSmallFont(), Color.WHITE);
+        page.add(new BingoBoard(size, PANEL_WIDTH - 2 * BORDER_OFFSET, tasks, itemIcons,
+                task -> details.setText(BingoBoard.describe(task))));
+        page.add(details);
+
+        if (event.getTeams() != null && !event.getTeams().isEmpty())
+        {
+            String teams = event.getTeams().stream().map(ClanEvent.Team::getName).collect(Collectors.joining(", "));
+            page.add(makeLabel("Teams: " + teams, FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
+        }
+        return page;
+    }
+
+    // Shown in the player's own time zone
+    private static String endText(ClanEvent event)
+    {
+        try
+        {
+            return "Ends " + END_TIME.format(Instant.parse(event.getEndsAt()).atZone(ZoneId.systemDefault()));
+        }
+        catch (DateTimeException | NullPointerException e)
+        {
+            return "End time unknown";
+        }
     }
 
     // ---------- Tug of War page ----------
@@ -263,11 +421,22 @@ class PatrynExilePanel extends PluginPanel
 
     private JPanel buildComingSoonPage(String name)
     {
+        return topAligned(buildMessagePage(name, "Coming soon"));
+    }
+
+    private JPanel buildMessagePage(String name, String message)
+    {
+        JPanel page = buildEmptyPage(name);
+        page.add(makeLabel(message, FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
+        return page;
+    }
+
+    private JPanel buildEmptyPage(String name)
+    {
         JPanel page = new JPanel(new DynamicGridLayout(0, 1, 0, 6));
         page.setBackground(ColorScheme.DARK_GRAY_COLOR);
         page.add(buildPageHeader(name));
-        page.add(makeLabel("Coming soon", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
-        return topAligned(page);
+        return page;
     }
 
     // ---------- The rope bar: a tiny component that paints itself ----------

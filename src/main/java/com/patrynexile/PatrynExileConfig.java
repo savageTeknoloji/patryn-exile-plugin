@@ -63,4 +63,27 @@ public interface PatrynExileConfig extends Config
 	{
 		return "";
 	}
+
+	@ConfigItem(
+			keyName = "connectServer",
+			name = "Connect to clan server",
+			description = "Shows live clan events in the side panel",
+			warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
+			position = 6
+	)
+	default boolean connectServer()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+			keyName = "serverUrl",
+			name = "Server address",
+			description = "Where the clan server is. The default is a server running on this PC",
+			position = 7
+	)
+	default String serverUrl()
+	{
+		return "http://127.0.0.1:3000";
+	}
 }

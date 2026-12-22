@@ -2,9 +2,12 @@ package com.patrynexile;
 
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.inject.Inject;
+import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
@@ -16,11 +19,13 @@ import net.runelite.api.events.GameTick;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
+import net.runelite.client.task.Schedule;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -57,6 +62,12 @@ public class PatrynExilePlugin extends Plugin
 	@Inject
 	private DiscordPoster discordPoster;
 
+	@Inject
+	private ServerClient serverClient;
+
+	// Counts refreshes, so a slow old answer can't replace a newer one
+	private final AtomicInteger refreshCount = new AtomicInteger();
+
 	private PatrynExilePanel panel;
 	private NavigationButton navButton;
 
@@ -68,7 +79,7 @@ public class PatrynExilePlugin extends Plugin
 	{
 		overlayManager.add(codewordOverlay);
 
-		panel = new PatrynExilePanel();
+		panel = new PatrynExilePanel(itemManager::getImage, this::refreshEvents);
 		BufferedImage icon = ImageUtil.loadImageResource(PatrynExilePlugin.class, "PAEX Pixel.png");
 
 		navButton = NavigationButton.builder()
@@ -79,6 +90,7 @@ public class PatrynExilePlugin extends Plugin
 				.build();
 
 		clientToolbar.addNavigation(navButton);
+		refreshEvents();
 		log.info("Patryn Exile started!");
 	}
 
@@ -87,9 +99,57 @@ public class PatrynExilePlugin extends Plugin
 	{
 		overlayManager.remove(codewordOverlay);
 		clientToolbar.removeNavigation(navButton);
+		refreshCount.incrementAndGet(); // ignore any answer still on its way
 		statusSet = false;
 		greeted = false;
 		log.info("Patryn Exile stopped!");
+	}
+
+	// Also runs when the plugin starts, the panel opens or the server settings change
+	@Schedule(period = 60, unit = ChronoUnit.SECONDS, asynchronous = true)
+	public void refreshEvents()
+	{
+		int refresh = refreshCount.incrementAndGet();
+		if (!config.connectServer())
+		{
+			return;
+		}
+
+		serverClient.fetchEvents(config.serverUrl(), events -> SwingUtilities.invokeLater(() ->
+		{
+			if (refresh != refreshCount.get())
+			{
+				return;
+			}
+
+			if (events == null)
+			{
+				panel.showServerOffline();
+			}
+			else
+			{
+				panel.showEvents(events);
+			}
+		}));
+	}
+
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		if (!event.getGroup().equals("patrynexile"))
+		{
+			return;
+		}
+
+		if (event.getKey().equals("connectServer") || event.getKey().equals("serverUrl"))
+		{
+			refreshCount.incrementAndGet();
+			SwingUtilities.invokeLater(() ->
+			{
+				panel.showNotConnected();
+				refreshEvents();
+			});
+		}
 	}
 
 	// Login screen resets everything; a world hop only resets the footer
