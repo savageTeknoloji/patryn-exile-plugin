@@ -8,12 +8,24 @@ import net.runelite.client.config.ConfigItem;
 public interface PatrynExileConfig extends Config
 {
 	@ConfigItem(
-		keyName = "greeting",
-		name = "Welcome Greeting",
-		description = "The message to show to the user when they login"
+			keyName = "showCodeword",
+			name = "Show event codeword",
+			description = "Draws the event codeword on screen so screenshots can be verified",
+			position = 1
 	)
-	default String greeting()
+	default boolean showCodeword()
 	{
-		return "Hello";
+		return true;
+	}
+
+	@ConfigItem(
+			keyName = "codeword",
+			name = "Codeword",
+			description = "The current event codeword (this will come from the server later)",
+			position = 2
+	)
+	default String codeword()
+	{
+		return "";
 	}
 }

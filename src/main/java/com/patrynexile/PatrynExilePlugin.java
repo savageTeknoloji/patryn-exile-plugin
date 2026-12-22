@@ -16,6 +16,7 @@ import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.util.Text;
+import net.runelite.client.ui.overlay.OverlayManager;
 
 @Slf4j
 @PluginDescriptor(
@@ -32,15 +33,23 @@ public class PatrynExilePlugin extends Plugin
 	@Inject
 	private ItemManager itemManager;
 
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private CodewordOverlay codewordOverlay;
+
 	@Override
 	protected void startUp() throws Exception
 	{
+		overlayManager.add(codewordOverlay);
 		log.info("Patryn Exile started!");
 	}
 
 	@Override
 	protected void shutDown() throws Exception
 	{
+		overlayManager.remove(codewordOverlay);
 		log.info("Patryn Exile stopped!");
 	}
 
