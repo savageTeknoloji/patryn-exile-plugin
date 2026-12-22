@@ -67,7 +67,7 @@ public interface PatrynExileConfig extends Config
 	@ConfigItem(
 			keyName = "connectServer",
 			name = "Connect to clan server",
-			description = "Shows live clan events in the side panel",
+			description = "Shows live clan events in the side panel. Your RSN is sent so the server can find your team",
 			warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
 			position = 6
 	)
@@ -85,5 +85,17 @@ public interface PatrynExileConfig extends Config
 	default String serverUrl()
 	{
 		return "http://127.0.0.1:3000";
+	}
+
+	@ConfigItem(
+			keyName = "sendDrops",
+			name = "Send bingo drops",
+			description = "Sends a screenshot and your RSN to the clan server when you get a drop your team needs",
+			warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
+			position = 8
+	)
+	default boolean sendDrops()
+	{
+		return false;
 	}
 }

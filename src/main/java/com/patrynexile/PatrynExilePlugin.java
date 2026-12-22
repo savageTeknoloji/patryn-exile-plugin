@@ -65,11 +65,20 @@ public class PatrynExilePlugin extends Plugin
 	@Inject
 	private ServerClient serverClient;
 
+	@Inject
+	private ScreenshotTaker screenshotTaker;
+
+	@Inject
+	private BingoSender bingoSender;
+
 	// Counts refreshes, so a slow old answer can't replace a newer one
 	private final AtomicInteger refreshCount = new AtomicInteger();
 
 	private PatrynExilePanel panel;
 	private NavigationButton navButton;
+
+	private volatile String rsn;       // null when not logged in
+	private volatile ClanEvent bingo;  // the running bingo from the last refresh, or null
 
 	private boolean statusSet; // footer shows the current RSN and world
 	private boolean greeted;   // "plugin is running" already said this login
@@ -100,6 +109,9 @@ public class PatrynExilePlugin extends Plugin
 		overlayManager.remove(codewordOverlay);
 		clientToolbar.removeNavigation(navButton);
 		refreshCount.incrementAndGet(); // ignore any answer still on its way
+		bingoSender.cancelAll();
+		bingo = null;
+		rsn = null;
 		statusSet = false;
 		greeted = false;
 		log.info("Patryn Exile stopped!");
@@ -115,7 +127,7 @@ public class PatrynExilePlugin extends Plugin
 			return;
 		}
 
-		serverClient.fetchEvents(config.serverUrl(), events -> SwingUtilities.invokeLater(() ->
+		serverClient.fetchEvents(config.serverUrl(), rsn, events -> SwingUtilities.invokeLater(() ->
 		{
 			if (refresh != refreshCount.get())
 			{
@@ -128,6 +140,7 @@ public class PatrynExilePlugin extends Plugin
 			}
 			else
 			{
+				bingo = events.stream().filter(ClanEvent::isBingo).findFirst().orElse(null);
 				panel.showEvents(events);
 			}
 		}));
@@ -144,11 +157,17 @@ public class PatrynExilePlugin extends Plugin
 		if (event.getKey().equals("connectServer") || event.getKey().equals("serverUrl"))
 		{
 			refreshCount.incrementAndGet();
+			bingoSender.cancelAll();
 			SwingUtilities.invokeLater(() ->
 			{
+				bingo = null;
 				panel.showNotConnected();
 				refreshEvents();
 			});
+		}
+		else if (event.getKey().equals("sendDrops") && !config.sendDrops())
+		{
+			bingoSender.cancelAll();
 		}
 	}
 
@@ -161,6 +180,9 @@ public class PatrynExilePlugin extends Plugin
 		{
 			statusSet = false;
 			greeted = false;
+			refreshCount.incrementAndGet(); // an answer still on its way is for the old account
+			rsn = null;
+			bingo = null; // the next account may be on another team
 			panel.setStatus("Not logged in");
 		}
 		else if (state == GameState.HOPPING)
@@ -187,6 +209,9 @@ public class PatrynExilePlugin extends Plugin
 
 		panel.setStatus(player.getName() + " - World " + client.getWorld());
 		statusSet = true;
+
+		rsn = Text.toJagexName(player.getName());
+		refreshEvents(); // now that the server can be asked for your team
 
 		if (!greeted)
 		{
@@ -233,6 +258,80 @@ public class PatrynExilePlugin extends Plugin
 		{
 			postDrop(String.join(", ", matches), event.getName());
 		}
+
+		if (config.connectServer() && config.sendDrops())
+		{
+			sendBingoDrops(event);
+		}
+	}
+
+	private void sendBingoDrops(LootReceived event)
+	{
+		ClanEvent current = bingo;
+		String player = rsn;
+		if (current == null || player == null)
+		{
+			return;
+		}
+
+		for (ClanEvent.Task task : current.getTasks())
+		{
+			if (!task.isNeededBy(current.getMyTeamId()) || bingoSender.isSending(task.getId()))
+			{
+				continue;
+			}
+
+			int itemId = -1;
+			int quantity = 0;
+			for (ItemStack item : event.getItems())
+			{
+				int id = itemManager.canonicalize(item.getId()); // noted items count as the real item
+				if (task.accepts(id))
+				{
+					itemId = id;
+					quantity += item.getQuantity();
+				}
+			}
+
+			if (quantity > 0)
+			{
+				sendBingoDrop(player, task, itemId, quantity, event.getName());
+			}
+		}
+	}
+
+	private void sendBingoDrop(String player, ClanEvent.Task task, int itemId, int quantity, String source)
+	{
+		String serverUrl = config.serverUrl();
+		screenshotTaker.take(screenshot ->
+		{
+			if (!config.sendDrops())
+			{
+				return; // turned off in the meantime
+			}
+			if (screenshot == null)
+			{
+				say("Bingo: couldn't take a screenshot of " + task.getLabel() + ". Take your own.");
+				return;
+			}
+
+			bingoSender.send(serverUrl, player, task, itemId, quantity, source, screenshot, news ->
+			{
+				say(news);
+				refreshEvents(); // so the tile shows as waiting
+			});
+		});
+	}
+
+	// Safe to call from any thread
+	private void say(String message)
+	{
+		// Some of the text comes from the server, so make sure it can't contain formatting
+		String safe = Text.escapeJagex(message);
+		clientThread.invoke(() ->
+		{
+			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", safe, null);
+		});
 	}
 
 	// One post per kill, even if several listed items dropped together
@@ -247,15 +346,9 @@ public class PatrynExilePlugin extends Plugin
 		String message = player.getName() + " received " + items + " from " + source;
 		discordPoster.post(config.webhookUrl(), message, sent ->
 		{
-			String result = sent
+			say(sent
 				? "Posted to Discord: " + items
-				: "Couldn't post to Discord. Check the webhook URL in the plugin settings.";
-
-			// The answer arrives on another thread, so hop back to the game's thread to use chat
-			clientThread.invoke(() ->
-			{
-				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", result, null);
-			});
+				: "Couldn't post to Discord. Check the webhook URL in the plugin settings.");
 		});
 	}
 

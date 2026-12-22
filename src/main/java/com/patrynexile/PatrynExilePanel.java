@@ -16,7 +16,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.function.IntFunction;
-import java.util.stream.Collectors;
 import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -310,16 +309,36 @@ class PatrynExilePanel extends PluginPanel
         }
 
         JLabel details = makeLabel("Click a tile for details", FontManager.getRunescapeSmallFont(), Color.WHITE);
-        page.add(new BingoBoard(size, PANEL_WIDTH - 2 * BORDER_OFFSET, tasks, itemIcons,
-                task -> details.setText(BingoBoard.describe(task))));
+        page.add(new BingoBoard(size, PANEL_WIDTH - 2 * BORDER_OFFSET, tasks, event.getMyTeamId(), itemIcons,
+                task -> details.setText(BingoBoard.describe(task, event.getMyTeamId()))));
         page.add(details);
 
-        if (event.getTeams() != null && !event.getTeams().isEmpty())
+        if (event.getTeams() != null)
         {
-            String teams = event.getTeams().stream().map(ClanEvent.Team::getName).collect(Collectors.joining(", "));
-            page.add(makeLabel("Teams: " + teams, FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
+            for (ClanEvent.Team team : event.getTeams())
+            {
+                page.add(buildTeamRow(team, tasks, event.getMyTeamId()));
+            }
+        }
+        if (event.getMyTeamId() == null)
+        {
+            page.add(makeLabel("You're not on a team yet", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
         }
         return page;
+    }
+
+    private JPanel buildTeamRow(ClanEvent.Team team, List<ClanEvent.Task> tasks, Integer myTeamId)
+    {
+        boolean mine = myTeamId != null && myTeamId == team.getId();
+        int score = tasks.stream().filter(task -> task.isDoneBy(team.getId())).mapToInt(ClanEvent.Task::getPoints).sum();
+        Color color = mine ? ColorScheme.BRAND_ORANGE : Color.WHITE;
+
+        JPanel row = new JPanel(new BorderLayout());
+        row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+        row.setBorder(new EmptyBorder(4, 8, 4, 8));
+        row.add(makeLabel(team.getName() + (mine ? " (you)" : ""), FontManager.getRunescapeSmallFont(), color), BorderLayout.CENTER);
+        row.add(makeLabel(BingoBoard.points(score), FontManager.getRunescapeSmallFont(), color), BorderLayout.EAST);
+        return row;
     }
 
     // Shown in the player's own time zone

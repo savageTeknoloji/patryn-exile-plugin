@@ -1,17 +1,10 @@
 package com.patrynexile;
 
 import com.google.gson.JsonObject;
-import java.awt.Graphics2D;
-import java.awt.Image;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Consumer;
-import javax.imageio.ImageIO;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.client.ui.DrawManager;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
@@ -28,15 +21,13 @@ class DiscordPoster
 {
 	private static final MediaType JPEG = MediaType.parse("image/jpeg");
 
-	private final DrawManager drawManager;
-	private final ScheduledExecutorService executor;
+	private final ScreenshotTaker screenshotTaker;
 	private final OkHttpClient httpClient;
 
 	@Inject
-	private DiscordPoster(DrawManager drawManager, ScheduledExecutorService executor, OkHttpClient httpClient)
+	private DiscordPoster(ScreenshotTaker screenshotTaker, OkHttpClient httpClient)
 	{
-		this.drawManager = drawManager;
-		this.executor = executor;
+		this.screenshotTaker = screenshotTaker;
 		this.httpClient = httpClient;
 	}
 
@@ -51,20 +42,15 @@ class DiscordPoster
 			return;
 		}
 
-		// RuneLite hands over the next finished frame, overlays included.
-		// Turning it into a file is slow, so that happens on a background thread.
-		drawManager.requestNextFrameListener(frame -> executor.submit(() ->
+		screenshotTaker.take(screenshot ->
 		{
-			try
+			if (screenshot == null)
 			{
-				upload(url, message, toJpeg(frame), onResult);
-			}
-			catch (IOException | RuntimeException e)
-			{
-				log.debug("Could not prepare the screenshot", e);
 				onResult.accept(false);
+				return;
 			}
-		}));
+			upload(url, message, screenshot, onResult);
+		});
 	}
 
 	private void upload(HttpUrl url, String message, byte[] screenshot, Consumer<Boolean> onResult)
@@ -114,21 +100,5 @@ class DiscordPoster
 		String host = url.host();
 		boolean discord = host.equals("discord.com") || host.endsWith(".discord.com") || host.equals("discordapp.com");
 		return discord ? url : null;
-	}
-
-	// JPEG keeps big screens well under Discord's upload limit
-	private static byte[] toJpeg(Image frame) throws IOException
-	{
-		BufferedImage copy = new BufferedImage(frame.getWidth(null), frame.getHeight(null), BufferedImage.TYPE_INT_RGB);
-		Graphics2D graphics = copy.createGraphics();
-		graphics.drawImage(frame, 0, 0, null);
-		graphics.dispose();
-
-		ByteArrayOutputStream out = new ByteArrayOutputStream();
-		if (!ImageIO.write(copy, "jpg", out))
-		{
-			throw new IOException("No JPEG writer available");
-		}
-		return out.toByteArray();
 	}
 }

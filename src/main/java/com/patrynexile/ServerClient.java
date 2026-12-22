@@ -5,18 +5,23 @@ import java.io.IOException;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.inject.Inject;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 
 // Asks the clan server what is running. Every call happens in the background.
 @Slf4j
 class ServerClient
 {
+	private static final MediaType JSON = MediaType.parse("application/json");
+
 	private final OkHttpClient httpClient;
 	private final Gson gson;
 
@@ -29,7 +34,8 @@ class ServerClient
 
 	// onResult gets the running events, or null if the server couldn't be reached.
 	// It is not called on the game's thread or the panel's thread.
-	void fetchEvents(String serverUrl, Consumer<List<ClanEvent>> onResult)
+	// rsn is used to find your team; it is null when you aren't logged in.
+	void fetchEvents(String serverUrl, String rsn, Consumer<List<ClanEvent>> onResult)
 	{
 		HttpUrl server = parseServer(serverUrl);
 		if (server == null)
@@ -39,7 +45,7 @@ class ServerClient
 			return;
 		}
 
-		get(server, "api/events/current", EventsReply.class, reply ->
+		get(address(server, "api/events/current"), EventsReply.class, reply ->
 		{
 			if (reply == null || reply.events == null)
 			{
@@ -55,7 +61,7 @@ class ServerClient
 			}
 
 			// The board needs its tiles, which come from a second request
-			get(server, "api/events/" + bingo.getId() + "/tasks", TasksReply.class, tasksReply ->
+			get(address(server, "api/events/" + bingo.getId() + "/tasks"), TasksReply.class, tasksReply ->
 			{
 				if (tasksReply == null || tasksReply.tasks == null)
 				{
@@ -63,14 +69,89 @@ class ServerClient
 					return;
 				}
 				bingo.setTasks(tasksReply.tasks);
-				onResult.accept(reply.events);
+				if (rsn == null)
+				{
+					onResult.accept(reply.events);
+					return;
+				}
+				fetchMyTeams(server, rsn, reply.events, onResult);
 			});
 		});
 	}
 
-	private <T> void get(HttpUrl server, String path, Class<T> type, Consumer<T> onReply)
+	private void fetchMyTeams(HttpUrl server, String rsn, List<ClanEvent> events, Consumer<List<ClanEvent>> onResult)
 	{
-		Request request = new Request.Builder().url(server.newBuilder().addPathSegments(path).build()).build();
+		HttpUrl url = address(server, "api/me").newBuilder().addQueryParameter("rsn", rsn).build();
+		get(url, MeReply.class, me ->
+		{
+			if (me == null || me.teams == null)
+			{
+				onResult.accept(null);
+				return;
+			}
+			for (ClanEvent event : events)
+			{
+				me.teams.stream()
+					.filter(team -> team.eventId == event.getId())
+					.findFirst()
+					.ifPresent(team -> event.setMyTeamId(team.teamId));
+			}
+			onResult.accept(events);
+		});
+	}
+
+	// onResult gets the server's answer, or null if it is worth trying again later
+	void sendDrop(String serverUrl, String json, Consumer<DropResult> onResult)
+	{
+		HttpUrl server = parseServer(serverUrl);
+		if (server == null)
+		{
+			onResult.accept(null);
+			return;
+		}
+
+		Request request = new Request.Builder()
+			.url(address(server, "api/submissions"))
+			.post(RequestBody.create(JSON, json))
+			.build();
+		httpClient.newCall(request).enqueue(new Callback()
+		{
+			@Override
+			public void onFailure(Call call, IOException e)
+			{
+				log.debug("Could not send the drop", e);
+				onResult.accept(null);
+			}
+
+			@Override
+			public void onResponse(Call call, Response response)
+			{
+				DropResult result = null;
+				try (Response r = response)
+				{
+					log.debug("Server answered the drop with code {}", r.code());
+					if (r.code() < 500)
+					{
+						result = gson.fromJson(r.body().charStream(), DropResult.class);
+					}
+				}
+				catch (RuntimeException e)
+				{
+					log.debug("Could not read the server's answer", e);
+				}
+				onResult.accept(result);
+			}
+		});
+	}
+
+	private static HttpUrl address(HttpUrl server, String path)
+	{
+		return server.newBuilder().addPathSegments(path).build();
+	}
+
+	private <T> void get(HttpUrl url, Class<T> type, Consumer<T> onReply)
+	{
+		Request request = new Request.Builder().url(url).build();
 		httpClient.newCall(request).enqueue(new Callback()
 		{
 			@Override
@@ -124,5 +205,24 @@ class ServerClient
 	private static class TasksReply
 	{
 		private List<ClanEvent.Task> tasks;
+	}
+
+	private static class MeReply
+	{
+		private List<MyTeam> teams;
+	}
+
+	private static class MyTeam
+	{
+		private int eventId;
+		private int teamId;
+	}
+
+	// Either a status (pending, approved, rejected, not_needed) or the reason it was refused
+	@Data
+	static class DropResult
+	{
+		private String status;
+		private String error;
 	}
 }

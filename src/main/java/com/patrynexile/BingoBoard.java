@@ -20,12 +20,15 @@ import net.runelite.client.ui.FontManager;
 import net.runelite.client.util.AsyncBufferedImage;
 
 // A square grid of bingo tiles. Works for any size, such as 3x3, 5x5 or 7x7.
+// Tiles your team finished are green, and tiles waiting for approval have an orange edge.
 class BingoBoard extends JPanel
 {
 	private static final int GAP = 2;
 	private static final int MAX_SIZE = 10;
+	private static final Color DONE = new Color(35, 85, 45);
+	private static final Color DONE_HOVER = new Color(45, 105, 57);
 
-	BingoBoard(int boardSize, int width, List<ClanEvent.Task> tasks,
+	BingoBoard(int boardSize, int width, List<ClanEvent.Task> tasks, Integer myTeamId,
 		IntFunction<AsyncBufferedImage> itemIcons, Consumer<ClanEvent.Task> onClick)
 	{
 		int size = Math.max(1, Math.min(boardSize, MAX_SIZE));
@@ -46,14 +49,27 @@ class BingoBoard extends JPanel
 
 		for (ClanEvent.Task task : byPosition)
 		{
-			add(new Tile(task, tileSize, itemIcons, onClick));
+			add(new Tile(task, tileSize, myTeamId, itemIcons, onClick));
 		}
 	}
 
-	static String describe(ClanEvent.Task task)
+	static String describe(ClanEvent.Task task, Integer myTeamId)
 	{
-		String points = task.getPoints() == 1 ? "1 point" : task.getPoints() + " points";
-		return kindName(task) + ": " + task.getLabel() + " (" + points + ")";
+		String state = "";
+		if (task.isDoneBy(myTeamId))
+		{
+			state = " - done";
+		}
+		else if (task.isWaitingFor(myTeamId))
+		{
+			state = " - waiting";
+		}
+		return kindName(task) + ": " + task.getLabel() + " (" + points(task.getPoints()) + ")" + state;
+	}
+
+	static String points(int points)
+	{
+		return points == 1 ? "1 point" : points + " points";
 	}
 
 	private static String kindName(ClanEvent.Task task)
@@ -75,17 +91,24 @@ class BingoBoard extends JPanel
 	{
 		private final AsyncBufferedImage icon;
 		private final String text;
-		private Color background = ColorScheme.DARKER_GRAY_COLOR;
+		private final boolean done;
+		private final boolean waiting;
+		private boolean hovered;
 
-		Tile(ClanEvent.Task task, int size, IntFunction<AsyncBufferedImage> itemIcons, Consumer<ClanEvent.Task> onClick)
+		Tile(ClanEvent.Task task, int size, Integer myTeamId, IntFunction<AsyncBufferedImage> itemIcons, Consumer<ClanEvent.Task> onClick)
 		{
 			setPreferredSize(new Dimension(size, size));
 			if (task == null)
 			{
 				icon = null;
 				text = "";
+				done = false;
+				waiting = false;
 				return;
 			}
+
+			done = task.isDoneBy(myTeamId);
+			waiting = task.isWaitingFor(myTeamId);
 
 			boolean hasItem = task.getItemIds() != null && !task.getItemIds().isEmpty();
 			icon = hasItem ? itemIcons.apply(task.getItemIds().get(0)) : null;
@@ -95,21 +118,21 @@ class BingoBoard extends JPanel
 				icon.onLoaded(this::repaint); // item pictures arrive a moment later
 			}
 
-			setToolTipText(describe(task));
+			setToolTipText(describe(task, myTeamId));
 			setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 			addMouseListener(new MouseAdapter()
 			{
 				@Override
 				public void mouseEntered(MouseEvent e)
 				{
-					background = ColorScheme.DARKER_GRAY_HOVER_COLOR;
+					hovered = true;
 					repaint();
 				}
 
 				@Override
 				public void mouseExited(MouseEvent e)
 				{
-					background = ColorScheme.DARKER_GRAY_COLOR;
+					hovered = false;
 					repaint();
 				}
 
@@ -124,8 +147,21 @@ class BingoBoard extends JPanel
 		@Override
 		protected void paintComponent(Graphics g)
 		{
-			g.setColor(background);
+			if (done)
+			{
+				g.setColor(hovered ? DONE_HOVER : DONE);
+			}
+			else
+			{
+				g.setColor(hovered ? ColorScheme.DARKER_GRAY_HOVER_COLOR : ColorScheme.DARKER_GRAY_COLOR);
+			}
 			g.fillRect(0, 0, getWidth(), getHeight());
+
+			if (waiting)
+			{
+				g.setColor(ColorScheme.BRAND_ORANGE);
+				g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+			}
 
 			if (icon != null)
 			{
