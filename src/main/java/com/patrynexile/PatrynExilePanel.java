@@ -15,8 +15,10 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -59,9 +61,11 @@ class PatrynExilePanel extends PluginPanel
 
     private final IntFunction<AsyncBufferedImage> itemIcons;
     private final Runnable onOpen;
+    private final Function<ClanEvent.Task, String> onSubmit; // returns what to tell the player
 
-    PatrynExilePanel(IntFunction<AsyncBufferedImage> itemIcons, Runnable onOpen)
+    PatrynExilePanel(IntFunction<AsyncBufferedImage> itemIcons, Runnable onOpen, Function<ClanEvent.Task, String> onSubmit)
     {
+        this.onSubmit = onSubmit;
         this.itemIcons = itemIcons;
         this.onOpen = onOpen;
 
@@ -308,9 +312,8 @@ class PatrynExilePanel extends PluginPanel
             size = (int) Math.ceil(Math.sqrt(tasks.size()));
         }
 
-        JLabel details = makeLabel("Click a tile for details", FontManager.getRunescapeSmallFont(), Color.WHITE);
-        page.add(new BingoBoard(size, PANEL_WIDTH - 2 * BORDER_OFFSET, tasks, event.getMyTeamId(), itemIcons,
-                task -> details.setText(BingoBoard.describe(task, event.getMyTeamId()))));
+        TileDetails details = new TileDetails(event.getMyTeamId());
+        page.add(new BingoBoard(size, PANEL_WIDTH - 2 * BORDER_OFFSET, tasks, event.getMyTeamId(), itemIcons, details::show));
         page.add(details);
 
         if (event.getTeams() != null)
@@ -325,6 +328,44 @@ class PatrynExilePanel extends PluginPanel
             page.add(makeLabel("You're not on a team yet", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR));
         }
         return page;
+    }
+
+    // What the clicked tile needs, with a button for tasks the plugin can't detect
+    private class TileDetails extends JPanel
+    {
+        private final Integer myTeamId;
+        private final JLabel title = makeLabel("Click a tile for details", FontManager.getRunescapeSmallFont(), Color.WHITE);
+        private final JLabel status = makeLabel(" ", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
+        private final JButton submit = new JButton("Submit screenshot");
+        private ClanEvent.Task task;
+
+        TileDetails(Integer myTeamId)
+        {
+            this.myTeamId = myTeamId;
+            setLayout(new DynamicGridLayout(0, 1, 0, 2));
+            setBackground(ColorScheme.DARK_GRAY_COLOR);
+
+            submit.setFocusable(false); // keep the keyboard on the game
+            submit.setVisible(false);
+            submit.addActionListener(e ->
+            {
+                submit.setEnabled(false); // until the page is redrawn or a tile is clicked
+                status.setText(onSubmit.apply(task));
+            });
+
+            add(title);
+            add(status);
+            add(submit);
+        }
+
+        void show(ClanEvent.Task clicked)
+        {
+            task = clicked;
+            title.setText(BingoBoard.title(task));
+            status.setText(BingoBoard.status(task, myTeamId));
+            submit.setEnabled(true);
+            submit.setVisible(task.isManual() && task.isNeededBy(myTeamId));
+        }
     }
 
     private JPanel buildTeamRow(ClanEvent.Team team, List<ClanEvent.Task> tasks, Integer myTeamId)

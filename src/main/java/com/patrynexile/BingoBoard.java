@@ -53,18 +53,23 @@ class BingoBoard extends JPanel
 		}
 	}
 
-	static String describe(ClanEvent.Task task, Integer myTeamId)
+	static String title(ClanEvent.Task task)
 	{
-		String state = "";
+		return kindName(task) + ": " + task.getLabel();
+	}
+
+	static String status(ClanEvent.Task task, Integer myTeamId)
+	{
+		String status = points(task.getPoints());
 		if (task.isDoneBy(myTeamId))
 		{
-			state = " - done";
+			return status + " - done";
 		}
-		else if (task.isWaitingFor(myTeamId))
+		if (myTeamId != null && task.getAmount() > 1)
 		{
-			state = " - waiting";
+			status += " - " + task.countFor(myTeamId) + "/" + task.getAmount();
 		}
-		return kindName(task) + ": " + task.getLabel() + " (" + points(task.getPoints()) + ")" + state;
+		return task.isWaitingFor(myTeamId) ? status + " - waiting for approval" : status;
 	}
 
 	static String points(int points)
@@ -112,13 +117,16 @@ class BingoBoard extends JPanel
 
 			boolean hasItem = task.getItemIds() != null && !task.getItemIds().isEmpty();
 			icon = hasItem ? itemIcons.apply(task.getItemIds().get(0)) : null;
-			text = kindName(task);
+			boolean showCount = myTeamId != null && "kc".equals(task.getKind()) && task.getAmount() > 1;
+			String count = task.countFor(myTeamId) + "/" + task.getAmount();
+			boolean fits = getFontMetrics(FontManager.getRunescapeSmallFont()).stringWidth(count) <= size - 4;
+			text = showCount && fits ? count : kindName(task);
 			if (icon != null)
 			{
 				icon.onLoaded(this::repaint); // item pictures arrive a moment later
 			}
 
-			setToolTipText(describe(task, myTeamId));
+			setToolTipText(title(task) + " (" + status(task, myTeamId) + ")");
 			setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 			addMouseListener(new MouseAdapter()
 			{

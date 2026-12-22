@@ -11,18 +11,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.inject.Inject;
 
-// Sends bingo drops to the clan server, and keeps trying for a while if it can't be reached
+// Sends bingo screenshots and kills to the clan server, and keeps trying for a while if it can't be reached.
+// onNews gets a line for the chat box each time there is something to tell the player.
 class BingoSender
 {
 	// How long to wait before each new try, about 20 minutes in total
 	private static final int[] RETRY_SECONDS = {5, 15, 30, 60, 120, 300, 300, 300};
 
-	// Each waiting drop holds a screenshot in memory, so don't let them pile up
+	// Each waiting screenshot is held in memory, so don't let them pile up
 	private static final int MAX_WAITING = 20;
 
 	private final ServerClient serverClient;
 	private final ScheduledExecutorService executor;
-	private final Map<Integer, Drop> waiting = new HashMap<>(); // by task id
+	private final Map<Integer, Message> screenshots = new HashMap<>(); // by task id
+	private final Map<Integer, Message> kills = new HashMap<>(); // by task id
 
 	@Inject
 	BingoSender(ServerClient serverClient, ScheduledExecutorService executor)
@@ -31,22 +33,23 @@ class BingoSender
 		this.executor = executor;
 	}
 
+	// Whether a screenshot for this task is on its way
 	synchronized boolean isSending(int taskId)
 	{
-		return waiting.containsKey(taskId);
+		return screenshots.containsKey(taskId);
 	}
 
-	// onNews gets a line for the chat box each time there is something to tell the player
-	synchronized void send(String serverUrl, String rsn, ClanEvent.Task task, int itemId, int quantity,
+	// itemId and source are null for anything that isn't a drop
+	synchronized void sendScreenshot(String serverUrl, String rsn, ClanEvent.Task task, Integer itemId, int quantity,
 		String source, byte[] screenshot, Consumer<String> onNews)
 	{
-		if (waiting.containsKey(task.getId()))
+		if (screenshots.containsKey(task.getId()))
 		{
 			return;
 		}
-		if (waiting.size() >= MAX_WAITING)
+		if (screenshots.size() >= MAX_WAITING)
 		{
-			onNews.accept("Bingo: too many drops are waiting, so " + task.getLabel() + " wasn't sent. Take your own screenshot.");
+			onNews.accept("Bingo: too many screenshots are waiting, so " + task.getLabel() + " wasn't sent. Take your own.");
 			return;
 		}
 
@@ -54,97 +57,167 @@ class BingoSender
 		body.addProperty("clientId", UUID.randomUUID().toString()); // lets the server spot a repeat
 		body.addProperty("rsn", rsn);
 		body.addProperty("taskId", task.getId());
-		body.addProperty("itemId", itemId);
-		body.addProperty("quantity", quantity);
-		body.addProperty("source", source);
+		if (itemId != null)
+		{
+			body.addProperty("itemId", itemId);
+			body.addProperty("quantity", quantity);
+			body.addProperty("source", source);
+		}
 		body.addProperty("screenshot", Base64.getEncoder().encodeToString(screenshot));
 
-		Drop drop = new Drop(serverUrl, task.getId(), task.getLabel(), body.toString(), onNews);
-		waiting.put(drop.taskId, drop);
-		attempt(drop);
+		start(new Message(screenshots, serverUrl, "api/submissions", task, body, onNews, null));
 	}
 
-	// Forgets every drop that hasn't been sent yet
+	// The KC includes every earlier kill, so a newer one replaces one that is still waiting.
+	// onGoalReached runs when the server wants a screenshot because the team has enough kills.
+	synchronized void sendKill(String serverUrl, String rsn, ClanEvent.Task task, int killCount,
+		Consumer<String> onNews, Runnable onGoalReached)
+	{
+		JsonObject body = new JsonObject();
+		body.addProperty("rsn", rsn);
+		body.addProperty("taskId", task.getId());
+		body.addProperty("killCount", killCount);
+
+		// If earlier kills never arrived, tell the server where they started
+		Message older = kills.get(task.getId());
+		int firstKillCount = older == null ? killCount : Math.min(older.firstKillCount, killCount);
+		body.addProperty("firstKillCount", firstKillCount);
+
+		Message message = new Message(kills, serverUrl, "api/kills", task, body, onNews, onGoalReached);
+		message.firstKillCount = firstKillCount;
+		if (older != null)
+		{
+			older.cancelRetry();
+			message.warned = older.warned; // don't repeat the same warning on every kill
+		}
+		start(message);
+	}
+
+	// Forgets everything that hasn't been sent yet
 	synchronized void cancelAll()
 	{
-		for (Drop drop : waiting.values())
-		{
-			if (drop.retry != null)
-			{
-				drop.retry.cancel(false);
-			}
-		}
-		waiting.clear();
+		screenshots.values().forEach(Message::cancelRetry);
+		kills.values().forEach(Message::cancelRetry);
+		screenshots.clear();
+		kills.clear();
 	}
 
-	private synchronized void attempt(Drop drop)
+	private synchronized void start(Message message)
 	{
-		if (waiting.get(drop.taskId) == drop) // not cancelled
+		message.queue.put(message.taskId, message);
+		attempt(message);
+	}
+
+	private synchronized void attempt(Message message)
+	{
+		if (message.isWaiting())
 		{
-			serverClient.sendDrop(drop.serverUrl, drop.body, result -> handle(drop, result));
+			serverClient.send(message.serverUrl, message.path, message.body, result -> handle(message, result));
 		}
 	}
 
-	private void handle(Drop drop, ServerClient.DropResult result)
+	private void handle(Message message, ServerClient.SendResult result)
 	{
-		String news;
+		String news = null;
 		synchronized (this)
 		{
-			if (waiting.get(drop.taskId) != drop)
+			if (!message.isWaiting())
 			{
-				return; // cancelled while the server was answering
+				return; // cancelled or replaced while the server was answering
 			}
 
-			if (result == null && drop.tries < RETRY_SECONDS.length)
+			if (result == null && message.tries < RETRY_SECONDS.length)
 			{
-				drop.retry = executor.schedule(() -> attempt(drop), RETRY_SECONDS[drop.tries], TimeUnit.SECONDS);
-				drop.tries++;
-				news = drop.tries == 1 ? "Bingo: can't reach the clan server. Still trying to send " + drop.label + "." : null;
+				message.retry = executor.schedule(() -> attempt(message), RETRY_SECONDS[message.tries], TimeUnit.SECONDS);
+				message.tries++;
+				if (!message.warned)
+				{
+					message.warned = true;
+					news = "Bingo: can't reach the clan server. Still trying to send " + message.label + ".";
+				}
 			}
 			else
 			{
-				waiting.remove(drop.taskId);
-				news = describe(drop, result);
+				message.queue.remove(message.taskId);
+				news = describe(message, result);
 			}
 		}
 
 		if (news != null)
 		{
-			drop.onNews.accept(news);
+			message.onNews.accept(news);
+		}
+		if (result != null && "screenshot_needed".equals(result.getStatus()) && message.onGoalReached != null)
+		{
+			message.onGoalReached.run();
 		}
 	}
 
-	private static String describe(Drop drop, ServerClient.DropResult result)
+	// Returns null when there is nothing worth telling the player
+	private static String describe(Message message, ServerClient.SendResult result)
 	{
 		if (result == null)
 		{
-			return "Bingo: gave up sending " + drop.label + ". Take your own screenshot and tell staff.";
+			return message.onGoalReached == null
+				? "Bingo: gave up sending " + message.label + ". Take your own screenshot and tell staff."
+				: "Bingo: gave up sending your KC for " + message.label + ". Tell staff if your next kill doesn't catch up.";
 		}
 		if (result.getError() != null)
 		{
-			return "Bingo: " + drop.label + " wasn't accepted. " + result.getError() + ".";
+			return "Bingo: " + message.label + " wasn't accepted. " + result.getError() + ".";
 		}
-		// not_needed means a teammate already sent it, which isn't worth a message on every kill
-		return "not_needed".equals(result.getStatus()) ? null : "Bingo: " + drop.label + " sent for approval.";
+
+		switch (String.valueOf(result.getStatus()))
+		{
+			case "counted":
+				return "Bingo: " + message.label + ", " + result.getHave() + " of " + result.getNeed() + " done.";
+			case "not_needed": // a teammate already sent it, so stay quiet on every kill
+			case "screenshot_needed": // the screenshot gets its own message
+				return null;
+			default:
+				return "Bingo: " + message.label + " sent for approval.";
+		}
 	}
 
-	private static class Drop
+	private static class Message
 	{
+		private final Map<Integer, Message> queue;
 		private final String serverUrl;
+		private final String path;
 		private final int taskId;
 		private final String label;
 		private final String body;
 		private final Consumer<String> onNews;
+		private final Runnable onGoalReached; // only for kills
+		private int firstKillCount; // only for kills
 		private int tries;
+		private boolean warned;
 		private ScheduledFuture<?> retry;
 
-		private Drop(String serverUrl, int taskId, String label, String body, Consumer<String> onNews)
+		private Message(Map<Integer, Message> queue, String serverUrl, String path, ClanEvent.Task task,
+			JsonObject body, Consumer<String> onNews, Runnable onGoalReached)
 		{
+			this.queue = queue;
 			this.serverUrl = serverUrl;
-			this.taskId = taskId;
-			this.label = label;
-			this.body = body;
+			this.path = path;
+			this.taskId = task.getId();
+			this.label = task.getLabel();
+			this.body = body.toString();
 			this.onNews = onNews;
+			this.onGoalReached = onGoalReached;
+		}
+
+		private boolean isWaiting()
+		{
+			return queue.get(taskId) == this;
+		}
+
+		private void cancelRetry()
+		{
+			if (retry != null)
+			{
+				retry.cancel(false);
+			}
 		}
 	}
 }

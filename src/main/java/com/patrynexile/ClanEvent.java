@@ -41,11 +41,13 @@ class ClanEvent
 		private String kind;
 		private String label;
 		private List<Integer> itemIds;
+		private String targetName; // the boss, for KC tasks
 		private int amount;
 		private int points;
 		private int position;
 		private List<Integer> doneBy;    // teams with this tile approved
-		private List<Integer> waitingBy; // teams with a drop waiting for approval
+		private List<Integer> waitingBy; // teams with a screenshot waiting for approval
+		private List<Progress> progress;
 
 		boolean isDoneBy(Integer teamId)
 		{
@@ -57,7 +59,27 @@ class ClanEvent
 			return teamId != null && waitingBy != null && waitingBy.contains(teamId);
 		}
 
-		// Whether another drop could still help this team
+		// Approved items, or kills so far
+		int countFor(Integer teamId)
+		{
+			if (teamId == null || progress == null)
+			{
+				return 0;
+			}
+			return progress.stream().filter(p -> p.teamId == teamId).mapToInt(p -> p.count).findFirst().orElse(0);
+		}
+
+		boolean isManual()
+		{
+			return "manual".equals(kind);
+		}
+
+		boolean countsKillsOf(String boss)
+		{
+			return "kc".equals(kind) && boss.equalsIgnoreCase(targetName);
+		}
+
+		// Whether another drop, kill or screenshot could still help this team
 		boolean isNeededBy(Integer teamId)
 		{
 			return teamId != null && !isDoneBy(teamId) && (amount > 1 || !isWaitingFor(teamId));
@@ -67,5 +89,12 @@ class ClanEvent
 		{
 			return "drop".equals(kind) && itemIds != null && itemIds.contains(itemId);
 		}
+	}
+
+	@Data
+	static class Progress
+	{
+		private int teamId;
+		private int count;
 	}
 }

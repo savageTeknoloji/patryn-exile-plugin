@@ -89,8 +89,8 @@ public interface PatrynExileConfig extends Config
 
 	@ConfigItem(
 			keyName = "sendDrops",
-			name = "Send bingo drops",
-			description = "Sends a screenshot and your RSN to the clan server when you get a drop your team needs",
+			name = "Send bingo progress",
+			description = "Sends your RSN, boss KC and screenshots to the clan server for tiles your team needs",
 			warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
 			position = 8
 	)

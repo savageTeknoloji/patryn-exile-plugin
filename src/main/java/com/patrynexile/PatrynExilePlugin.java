@@ -6,6 +6,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +40,11 @@ import net.runelite.client.util.Text;
 )
 public class PatrynExilePlugin extends Plugin
 {
+	// Such as "Your Giant Mole kill count is: 12." or "Your completed Chambers of Xeric count is: 1,234."
+	private static final Pattern KILL_COUNT = Pattern.compile(
+		"Your (?:completion count for |subdued |completed )?(?<boss>.+?) "
+			+ "(?:(?:kill|harvest|lap|completion|success) )?(?:count )?is: ?(?:@.+?@)?(?<kc>[0-9,]+)");
+
 	@Inject
 	private Client client;
 
@@ -88,7 +95,7 @@ public class PatrynExilePlugin extends Plugin
 	{
 		overlayManager.add(codewordOverlay);
 
-		panel = new PatrynExilePanel(itemManager::getImage, this::refreshEvents);
+		panel = new PatrynExilePanel(itemManager::getImage, this::refreshEvents, this::submitManualTask);
 		BufferedImage icon = ImageUtil.loadImageResource(PatrynExilePlugin.class, "PAEX Pixel.png");
 
 		navButton = NavigationButton.builder()
@@ -224,12 +231,19 @@ public class PatrynExilePlugin extends Plugin
 	@Subscribe
 	public void onChatMessage(ChatMessage event)
 	{
-		if (event.getType() != ChatMessageType.GAMEMESSAGE)
+		// Players who filter their game chat get KC lines as SPAM
+		if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM)
 		{
 			return;
 		}
 
 		String msg = Text.removeTags(event.getMessage());
+		Matcher killCount = KILL_COUNT.matcher(msg);
+		if (killCount.find())
+		{
+			sendBingoKill(killCount.group("boss"), Integer.parseInt(killCount.group("kc").replace(",", "")));
+		}
+
 		if (msg.startsWith("Valuable drop:") || msg.contains("kill count is:") || msg.contains("personal best"))
 		{
 			log.info("[CHAT] {}", msg);
@@ -259,17 +273,58 @@ public class PatrynExilePlugin extends Plugin
 			postDrop(String.join(", ", matches), event.getName());
 		}
 
-		if (config.connectServer() && config.sendDrops())
+		sendBingoDrops(event);
+	}
+
+	private boolean canSendBingo()
+	{
+		return config.connectServer() && config.sendDrops() && bingo != null && rsn != null;
+	}
+
+	private void sendBingoKill(String boss, int killCount)
+	{
+		ClanEvent current = bingo;
+		String player = rsn;
+		if (!canSendBingo() || current == null || player == null)
 		{
-			sendBingoDrops(event);
+			return;
 		}
+
+		for (ClanEvent.Task task : current.getTasks())
+		{
+			if (task.countsKillsOf(boss) && task.isNeededBy(current.getMyTeamId()))
+			{
+				bingoSender.sendKill(config.serverUrl(), player, task, killCount, this::onBingoNews,
+					() -> sendBingoScreenshot(player, task, null, 1, null));
+			}
+		}
+	}
+
+	// Called by the panel's Submit screenshot button. Returns what to show under the tile.
+	private String submitManualTask(ClanEvent.Task task)
+	{
+		String player = rsn;
+		if (player == null)
+		{
+			return "Log in first";
+		}
+		if (!canSendBingo())
+		{
+			return "Turn on Send bingo progress";
+		}
+		if (bingoSender.isSending(task.getId()))
+		{
+			return "Already sending";
+		}
+		sendBingoScreenshot(player, task, null, 1, null);
+		return "Sending a screenshot...";
 	}
 
 	private void sendBingoDrops(LootReceived event)
 	{
 		ClanEvent current = bingo;
 		String player = rsn;
-		if (current == null || player == null)
+		if (!canSendBingo() || current == null || player == null)
 		{
 			return;
 		}
@@ -295,12 +350,13 @@ public class PatrynExilePlugin extends Plugin
 
 			if (quantity > 0)
 			{
-				sendBingoDrop(player, task, itemId, quantity, event.getName());
+				sendBingoScreenshot(player, task, itemId, quantity, event.getName());
 			}
 		}
 	}
 
-	private void sendBingoDrop(String player, ClanEvent.Task task, int itemId, int quantity, String source)
+	// itemId and source are null for anything that isn't a drop
+	private void sendBingoScreenshot(String player, ClanEvent.Task task, Integer itemId, int quantity, String source)
 	{
 		String serverUrl = config.serverUrl();
 		screenshotTaker.take(screenshot ->
@@ -315,12 +371,14 @@ public class PatrynExilePlugin extends Plugin
 				return;
 			}
 
-			bingoSender.send(serverUrl, player, task, itemId, quantity, source, screenshot, news ->
-			{
-				say(news);
-				refreshEvents(); // so the tile shows as waiting
-			});
+			bingoSender.sendScreenshot(serverUrl, player, task, itemId, quantity, source, screenshot, this::onBingoNews);
 		});
+	}
+
+	private void onBingoNews(String news)
+	{
+		say(news);
+		refreshEvents(); // so the board shows the change
 	}
 
 	// Safe to call from any thread

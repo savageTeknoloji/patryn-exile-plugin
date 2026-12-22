@@ -101,7 +101,7 @@ class ServerClient
 	}
 
 	// onResult gets the server's answer, or null if it is worth trying again later
-	void sendDrop(String serverUrl, String json, Consumer<DropResult> onResult)
+	void send(String serverUrl, String path, String json, Consumer<SendResult> onResult)
 	{
 		HttpUrl server = parseServer(serverUrl);
 		if (server == null)
@@ -111,7 +111,7 @@ class ServerClient
 		}
 
 		Request request = new Request.Builder()
-			.url(address(server, "api/submissions"))
+			.url(address(server, path))
 			.post(RequestBody.create(JSON, json))
 			.build();
 		httpClient.newCall(request).enqueue(new Callback()
@@ -119,20 +119,20 @@ class ServerClient
 			@Override
 			public void onFailure(Call call, IOException e)
 			{
-				log.debug("Could not send the drop", e);
+				log.debug("Could not send to the server", e);
 				onResult.accept(null);
 			}
 
 			@Override
 			public void onResponse(Call call, Response response)
 			{
-				DropResult result = null;
+				SendResult result = null;
 				try (Response r = response)
 				{
-					log.debug("Server answered the drop with code {}", r.code());
+					log.debug("Server answered {} with code {}", path, r.code());
 					if (r.code() < 500)
 					{
-						result = gson.fromJson(r.body().charStream(), DropResult.class);
+						result = gson.fromJson(r.body().charStream(), SendResult.class);
 					}
 				}
 				catch (RuntimeException e)
@@ -218,11 +218,14 @@ class ServerClient
 		private int teamId;
 	}
 
-	// Either a status (pending, approved, rejected, not_needed) or the reason it was refused
+	// Either a status (pending, approved, rejected, not_needed, counted, screenshot_needed)
+	// or the reason it was refused
 	@Data
-	static class DropResult
+	static class SendResult
 	{
 		private String status;
 		private String error;
+		private int have; // kills so far, for counted
+		private int need;
 	}
 }
