@@ -17,6 +17,10 @@ import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.util.Text;
 import net.runelite.client.ui.overlay.OverlayManager;
+import java.awt.image.BufferedImage;
+import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.util.ImageUtil;
 
 @Slf4j
 @PluginDescriptor(
@@ -37,12 +41,29 @@ public class PatrynExilePlugin extends Plugin
 	private OverlayManager overlayManager;
 
 	@Inject
+	private ClientToolbar clientToolbar;
+
+	private NavigationButton navButton;
+
+	@Inject
 	private CodewordOverlay codewordOverlay;
 
 	@Override
 	protected void startUp() throws Exception
 	{
 		overlayManager.add(codewordOverlay);
+
+		PatrynExilePanel panel = new PatrynExilePanel();
+		BufferedImage icon = ImageUtil.loadImageResource(PatrynExilePlugin.class, "PAEX Pixel.png");
+
+		navButton = NavigationButton.builder()
+				.tooltip("Patryn Exile")
+				.icon(icon)
+				.priority(5)
+				.panel(panel)
+				.build();
+
+		clientToolbar.addNavigation(navButton);
 		log.info("Patryn Exile started!");
 	}
 
@@ -50,6 +71,7 @@ public class PatrynExilePlugin extends Plugin
 	protected void shutDown() throws Exception
 	{
 		overlayManager.remove(codewordOverlay);
+		clientToolbar.removeNavigation(navButton);
 		log.info("Patryn Exile stopped!");
 	}
 
