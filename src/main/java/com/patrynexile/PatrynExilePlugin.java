@@ -1,13 +1,16 @@
 package com.patrynexile;
 
 import com.google.inject.Provides;
+import java.awt.image.BufferedImage;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Player;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ItemManager;
@@ -15,12 +18,11 @@ import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
-import net.runelite.client.util.Text;
-import net.runelite.client.ui.overlay.OverlayManager;
-import java.awt.image.BufferedImage;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.Text;
 
 @Slf4j
 @PluginDescriptor(
@@ -41,19 +43,23 @@ public class PatrynExilePlugin extends Plugin
 	private OverlayManager overlayManager;
 
 	@Inject
-	private ClientToolbar clientToolbar;
-
-	private NavigationButton navButton;
+	private CodewordOverlay codewordOverlay;
 
 	@Inject
-	private CodewordOverlay codewordOverlay;
+	private ClientToolbar clientToolbar;
+
+	private PatrynExilePanel panel;
+	private NavigationButton navButton;
+
+	private boolean statusSet; // footer shows the current RSN and world
+	private boolean greeted;   // "plugin is running" already said this login
 
 	@Override
 	protected void startUp() throws Exception
 	{
 		overlayManager.add(codewordOverlay);
 
-		PatrynExilePanel panel = new PatrynExilePanel();
+		panel = new PatrynExilePanel();
 		BufferedImage icon = ImageUtil.loadImageResource(PatrynExilePlugin.class, "PAEX Pixel.png");
 
 		navButton = NavigationButton.builder()
@@ -72,16 +78,51 @@ public class PatrynExilePlugin extends Plugin
 	{
 		overlayManager.remove(codewordOverlay);
 		clientToolbar.removeNavigation(navButton);
+		statusSet = false;
+		greeted = false;
 		log.info("Patryn Exile stopped!");
 	}
 
-	// Runs whenever the game state changes; we only care about logging in
+	// Login screen resets everything; a world hop only resets the footer
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
-		if (event.getGameState() == GameState.LOGGED_IN)
+		GameState state = event.getGameState();
+		if (state == GameState.LOGIN_SCREEN)
+		{
+			statusSet = false;
+			greeted = false;
+			panel.setStatus("Not logged in");
+		}
+		else if (state == GameState.HOPPING)
+		{
+			statusSet = false;
+		}
+	}
+
+	// Runs every game tick (0.6s). Your player isn't ready the instant you log in,
+	// so keep checking until the name is available, then stop.
+	@Subscribe
+	public void onGameTick(GameTick tick)
+	{
+		if (statusSet)
+		{
+			return;
+		}
+
+		Player player = client.getLocalPlayer();
+		if (player == null || player.getName() == null)
+		{
+			return; // not ready yet, try again next tick
+		}
+
+		panel.setStatus(player.getName() + " - World " + client.getWorld());
+		statusSet = true;
+
+		if (!greeted)
 		{
 			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", "Patryn Exile plugin is running", null);
+			greeted = true;
 		}
 	}
 
