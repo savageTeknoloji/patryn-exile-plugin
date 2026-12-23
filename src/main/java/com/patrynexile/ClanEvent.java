@@ -76,7 +76,14 @@ class ClanEvent
 
 		boolean countsKillsOf(String boss)
 		{
-			return "kc".equals(kind) && boss.equalsIgnoreCase(targetName);
+			return "kc".equals(kind) && targetName != null && bossKey(boss).equals(bossKey(targetName));
+		}
+
+		// Game chat and the hiscores write some names differently, such as "Barrows chest" and "Barrows Chests".
+		// The server has the same rule in bosses.js, so change both together.
+		private static String bossKey(String name)
+		{
+			return name.toLowerCase().replaceAll("[^a-z0-9]", "").replaceAll("^the", "").replaceAll("s$", "");
 		}
 
 		// Whether another drop, kill or screenshot could still help this team
