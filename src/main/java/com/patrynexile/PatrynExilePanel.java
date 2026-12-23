@@ -336,6 +336,7 @@ class PatrynExilePanel extends PluginPanel
         private final Integer myTeamId;
         private final JLabel title = makeLabel("Click a tile for details", FontManager.getRunescapeSmallFont(), Color.WHITE);
         private final JLabel status = makeLabel(" ", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
+        private final JLabel hint = makeLabel("XP counts after you log out", FontManager.getRunescapeSmallFont(), ColorScheme.LIGHT_GRAY_COLOR);
         private final JButton submit = new JButton("Submit screenshot");
         private ClanEvent.Task task;
 
@@ -347,6 +348,7 @@ class PatrynExilePanel extends PluginPanel
 
             submit.setFocusable(false); // keep the keyboard on the game
             submit.setVisible(false);
+            hint.setVisible(false);
             submit.addActionListener(e ->
             {
                 submit.setEnabled(false); // until the page is redrawn or a tile is clicked
@@ -355,6 +357,7 @@ class PatrynExilePanel extends PluginPanel
 
             add(title);
             add(status);
+            add(hint);
             add(submit);
         }
 
@@ -363,6 +366,7 @@ class PatrynExilePanel extends PluginPanel
             task = clicked;
             title.setText(BingoBoard.title(task));
             status.setText(BingoBoard.status(task, myTeamId));
+            hint.setVisible(task.isXp() && task.isNeededBy(myTeamId) && !task.isWaitingFor(myTeamId));
             submit.setEnabled(true);
             submit.setVisible(task.isManual() && task.isNeededBy(myTeamId));
         }

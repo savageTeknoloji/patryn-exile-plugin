@@ -18,6 +18,7 @@ import javax.swing.JPanel;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.util.AsyncBufferedImage;
+import net.runelite.client.util.QuantityFormatter;
 
 // A square grid of bingo tiles. Works for any size, such as 3x3, 5x5 or 7x7.
 // Tiles your team finished are green, and tiles waiting for approval have an orange edge.
@@ -65,11 +66,14 @@ class BingoBoard extends JPanel
 		{
 			return status + " - done";
 		}
-		if (myTeamId != null && task.getAmount() > 1)
+		boolean waiting = task.isWaitingFor(myTeamId);
+		int count = task.countFor(myTeamId);
+		// Leave the numbers out once the goal is reached, so the line fits
+		if (myTeamId != null && task.getAmount() > 1 && !(waiting && count >= task.getAmount()))
 		{
-			status += " - " + task.countFor(myTeamId) + "/" + task.getAmount();
+			status += " - " + QuantityFormatter.formatNumber(count) + "/" + QuantityFormatter.formatNumber(task.getAmount());
 		}
-		return task.isWaitingFor(myTeamId) ? status + " - waiting for approval" : status;
+		return waiting ? status + " - waiting for approval" : status;
 	}
 
 	static String points(int points)
@@ -117,8 +121,11 @@ class BingoBoard extends JPanel
 
 			boolean hasItem = task.getItemIds() != null && !task.getItemIds().isEmpty();
 			icon = hasItem ? itemIcons.apply(task.getItemIds().get(0)) : null;
-			boolean showCount = myTeamId != null && "kc".equals(task.getKind()) && task.getAmount() > 1;
-			String count = task.countFor(myTeamId) + "/" + task.getAmount();
+			boolean showCount = myTeamId != null && ("kc".equals(task.getKind()) || task.isXp()) && task.getAmount() > 1;
+			// XP numbers are too long for a tile, so show a percentage
+			String count = task.isXp()
+				? task.countFor(myTeamId) * 100L / task.getAmount() + "%"
+				: task.countFor(myTeamId) + "/" + task.getAmount();
 			boolean fits = getFontMetrics(FontManager.getRunescapeSmallFont()).stringWidth(count) <= size - 4;
 			text = showCount && fits ? count : kindName(task);
 			if (icon != null)

@@ -41,7 +41,7 @@ class ClanEvent
 		private String kind;
 		private String label;
 		private List<Integer> itemIds;
-		private String targetName; // the boss, for KC tasks
+		private String targetName; // the boss for KC tasks, or the skill for XP tasks
 		private int amount;
 		private int points;
 		private int position;
@@ -59,7 +59,7 @@ class ClanEvent
 			return teamId != null && waitingBy != null && waitingBy.contains(teamId);
 		}
 
-		// Approved items, or kills so far
+		// Approved items, or kills or XP so far
 		int countFor(Integer teamId)
 		{
 			if (teamId == null || progress == null)
@@ -67,6 +67,11 @@ class ClanEvent
 				return 0;
 			}
 			return progress.stream().filter(p -> p.teamId == teamId).mapToInt(p -> p.count).findFirst().orElse(0);
+		}
+
+		boolean isXp()
+		{
+			return "xp".equals(kind);
 		}
 
 		boolean isManual()
@@ -80,7 +85,7 @@ class ClanEvent
 		}
 
 		// Game chat and the hiscores write some names differently, such as "Barrows chest" and "Barrows Chests".
-		// The server has the same rule in bosses.js, so change both together.
+		// The server has the same rule in names.js, so change both together.
 		private static String bossKey(String name)
 		{
 			return name.toLowerCase().replaceAll("[^a-z0-9]", "").replaceAll("^the", "").replaceAll("s$", "");
